@@ -9,6 +9,7 @@ from app.schemas import (
     ScholarshipResponse,
     ScholarshipCreatedResponse,
     ScholarshipStatus,
+    ScholarshipPaginatedResponse,
 )
 
 
@@ -18,7 +19,7 @@ router = APIRouter(
 )
 
 
-@router.get("/", response_model=list[ScholarshipResponse])
+@router.get("/", response_model=ScholarshipPaginatedResponse)
 def get_scholarships(
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=10, ge=1, le=100),
@@ -56,7 +57,7 @@ def get_scholarships(
         query = query.filter(
             Scholarship.status == status_filter.value
         )
-    
+
     if sort_by == "newest":
         query = query.order_by(Scholarship.id.desc())
 
@@ -72,13 +73,27 @@ def get_scholarships(
             Scholarship.id.desc(),
         )
 
-    return (
+    total = query.count()
+
+    scholarships = (
         query
         .offset(skip)
         .limit(limit)
         .all()
     )
 
+    total_pages = (total + limit - 1) // limit
+
+    return {
+        "items": scholarships,
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+        "page": (skip // limit) + 1,
+        "total_pages": total_pages,
+        "has_next": skip + limit < total,
+        "has_previous": skip > 0,
+    }
 
 
 @router.post(

@@ -72,7 +72,7 @@ def test_scholarship_crud(client):
     list_response = client.get("/scholarships")
     assert list_response.status_code == 200
 
-    scholarships = list_response.json()
+    scholarships = list_response.json()["items"]
     assert len(scholarships) == 1
 
     scholarship = scholarships[0]
@@ -243,7 +243,7 @@ def test_scholarship_pagination_limit(client):
     response = client.get("/scholarships/?limit=5")
 
     assert response.status_code == 200
-    assert len(response.json()) == 5
+    assert len(response.json()["items"]) == 5
 
 
 def test_scholarship_pagination_skip(client):
@@ -261,7 +261,7 @@ def test_scholarship_pagination_skip(client):
     response = client.get("/scholarships/?skip=10&limit=5")
 
     assert response.status_code == 200
-    assert len(response.json()) == 5
+    assert len(response.json()["items"]) == 5
 
 
 def test_scholarship_pagination_default_limit(client):
@@ -279,7 +279,7 @@ def test_scholarship_pagination_default_limit(client):
     response = client.get("/scholarships/")
 
     assert response.status_code == 200
-    assert len(response.json()) == 10
+    assert len(response.json()["items"]) == 10
 
 
 def test_scholarship_pagination_invalid_parameters(client):
@@ -320,9 +320,9 @@ def test_scholarship_search_by_title(client):
     response = client.get("/scholarships/?search=engineering")
 
     assert response.status_code == 200
-    assert len(response.json()) == 2
+    assert len(response.json()["items"]) == 2
 
-    titles = [item["title"] for item in response.json()]
+    titles = [item["title"] for item in response.json()["items"]]
 
     assert "Global Engineering Scholarship" in titles
     assert "Engineering Excellence Award" in titles
@@ -342,7 +342,7 @@ def test_scholarship_search_is_case_insensitive(client):
     response = client.get("/scholarships/?search=ENGINEERING")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
+    assert len(response.json()["items"]) == 1
 
 
 def test_scholarship_search_combined_with_pagination(client):
@@ -362,7 +362,7 @@ def test_scholarship_search_combined_with_pagination(client):
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 3
+    assert len(response.json()["items"]) == 3
 
 def test_scholarship_filter_by_country(client):
     client.post("/scholarships/", json={
@@ -382,8 +382,8 @@ def test_scholarship_filter_by_country(client):
     response = client.get("/scholarships/?country=Ghana")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["country"] == "Ghana"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["country"] == "Ghana"
 
 def test_scholarship_filter_by_level(client):
     client.post("/scholarships/", json={
@@ -403,8 +403,8 @@ def test_scholarship_filter_by_level(client):
     response = client.get("/scholarships/?level=Masters")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["level"] == "Masters"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["level"] == "Masters"
 
 def test_scholarship_filter_by_status(client):
     client.post("/scholarships/", json={
@@ -424,8 +424,8 @@ def test_scholarship_filter_by_status(client):
     response = client.get("/scholarships/?status=open")
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["status"] == "open"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["status"] == "open"
 
 def test_scholarship_combined_filters(client):
     client.post("/scholarships/", json={
@@ -454,8 +454,8 @@ def test_scholarship_combined_filters(client):
     )
 
     assert response.status_code == 200
-    assert len(response.json()) == 1
-    assert response.json()[0]["title"] == "Ghana Masters Scholarship"
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["title"] == "Ghana Masters Scholarship"
 
 def test_scholarship_filter_rejects_invalid_status(client):
     response = client.get("/scholarships/?status=pending")
@@ -480,7 +480,7 @@ def test_scholarship_sort_by_newest(client):
     response = client.get("/scholarships/?sort_by=newest")
 
     assert response.status_code == 200
-    assert response.json()[0]["title"] == "Newer Scholarship"
+    assert response.json()["items"][0]["title"] == "Newer Scholarship"
 
 def test_scholarship_sort_by_deadline(client):
     client.post("/scholarships/", json={
@@ -502,7 +502,7 @@ def test_scholarship_sort_by_deadline(client):
     response = client.get("/scholarships/?sort_by=deadline")
 
     assert response.status_code == 200
-    assert response.json()[0]["title"] == "Earlier Deadline"
+    assert response.json()["items"][0]["title"] == "Earlier Deadline"
 
 def test_scholarship_sort_by_funding(client):
     client.post("/scholarships/", json={
@@ -526,9 +526,63 @@ def test_scholarship_sort_by_funding(client):
     response = client.get("/scholarships/?sort_by=funding")
 
     assert response.status_code == 200
-    assert response.json()[0]["title"] == "Higher Funding"
+    assert response.json()["items"][0]["title"] == "Higher Funding"
 
 def test_scholarship_sort_rejects_invalid_option(client):
     response = client.get("/scholarships/?sort_by=alphabetical")
 
     assert response.status_code == 422
+
+def test_scholarship_pagination_metadata(client):
+    for i in range(12):
+        client.post(
+            "/scholarships/",
+            json={
+                "title": f"Scholarship {i + 1}",
+                "country": "Ghana",
+                "level": "Masters",
+                "status": "open",
+            },
+        )
+
+    response = client.get("/scholarships/?skip=0&limit=5")
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 12
+    assert data["skip"] == 0
+    assert data["limit"] == 5
+    assert data["page"] == 1
+    assert data["total_pages"] == 3
+    assert data["has_next"] is True
+    assert data["has_previous"] is False
+
+    second_response = client.get("/scholarships/?skip=5&limit=5")
+
+    assert second_response.status_code == 200
+
+    second_data = second_response.json()
+
+    assert second_data["total"] == 12
+    assert second_data["skip"] == 5
+    assert second_data["limit"] == 5
+    assert second_data["page"] == 2
+    assert second_data["total_pages"] == 3
+    assert second_data["has_next"] is True
+    assert second_data["has_previous"] is True
+
+    third_response = client.get("/scholarships/?skip=10&limit=5")
+
+    assert third_response.status_code == 200
+
+    third_data = third_response.json()
+
+    assert third_data["total"] == 12
+    assert third_data["skip"] == 10
+    assert third_data["limit"] == 5
+    assert third_data["page"] == 3
+    assert third_data["total_pages"] == 3
+    assert third_data["has_next"] is False
+    assert third_data["has_previous"] is True

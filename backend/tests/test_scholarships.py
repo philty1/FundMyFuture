@@ -1,0 +1,534 @@
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.main import app
+from app.database import Base, get_db
+from app import models
+
+
+@pytest.fixture
+def client():
+    test_engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+
+    TestingSessionLocal = sessionmaker(
+        bind=test_engine,
+        autoflush=False,
+        autocommit=False,
+    )
+
+    Base.metadata.create_all(bind=test_engine)
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=test_engine)
+    test_engine.dispose()
+
+
+def test_health_check(client):
+    response = client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "healthy"}
+
+
+def test_scholarship_crud(client):
+    scholarship_data = {
+        "title": "Global Excellence Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+        "description": "A fully funded scholarship for international students.",
+        "funding_amount": 25000.00,
+        "currency": "CAD",
+        "application_deadline": "2027-03-31",
+        "application_url": "https://example.com/apply",
+    }
+
+    create_response = client.post(
+        "/scholarships",
+        json=scholarship_data,
+    )
+    assert create_response.status_code == 201
+
+    list_response = client.get("/scholarships")
+    assert list_response.status_code == 200
+
+    scholarships = list_response.json()
+    assert len(scholarships) == 1
+
+    scholarship = scholarships[0]
+
+    assert scholarship["title"] == scholarship_data["title"]
+    assert scholarship["description"] == scholarship_data["description"]
+    assert float(scholarship["funding_amount"]) == 25000.00
+    assert scholarship["currency"] == "CAD"
+    assert scholarship["application_deadline"] == "2027-03-31"
+    assert scholarship["application_url"] == scholarship_data["application_url"]
+
+    scholarship_id = scholarship["id"]
+
+    get_response = client.get(f"/scholarships/{scholarship_id}")
+    assert get_response.status_code == 200
+    assert get_response.json()["title"] == scholarship_data["title"]
+    assert float(get_response.json()["funding_amount"]) == 25000.00
+    
+
+    updated_data = {
+        **scholarship_data,
+        "status": "closed",
+        "funding_amount": 30000.00,
+    }
+
+    update_response = client.put(
+        f"/scholarships/{scholarship_id}",
+        json=updated_data,
+    )
+    assert update_response.status_code == 200
+
+    verify_response = client.get(f"/scholarships/{scholarship_id}")
+    assert verify_response.status_code == 200
+    assert verify_response.json()["status"] == "closed"
+    assert float(verify_response.json()["funding_amount"]) == 30000.00
+
+    delete_response = client.delete(
+        f"/scholarships/{scholarship_id}"
+    )
+    assert delete_response.status_code == 200
+
+    missing_response = client.get(f"/scholarships/{scholarship_id}")
+    assert missing_response.status_code == 404
+
+
+def test_invalid_scholarship_status(client):
+    scholarship_data = {
+        "title": "Test Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "invalid",
+    }
+
+    response = client.post(
+        "/scholarships",
+        json=scholarship_data,
+    )
+
+    assert response.status_code == 422
+
+
+def test_currency_is_normalized(client):
+    scholarship_data = {
+        "title": "Currency Test Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+        "funding_amount": 15000,
+        "currency": "cad",
+    }
+
+    response = client.post("/scholarships", json=scholarship_data)
+
+    assert response.status_code == 201
+    assert response.json()["scholarship"]["currency"] == "CAD"
+
+
+def test_funding_amount_requires_currency(client):
+    scholarship_data = {
+        "title": "Missing Currency Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+        "funding_amount": 15000,
+    }
+
+    response = client.post("/scholarships", json=scholarship_data)
+
+    assert response.status_code == 422
+
+
+def test_currency_requires_funding_amount(client):
+    scholarship_data = {
+        "title": "Missing Amount Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+        "currency": "CAD",
+    }
+
+    response = client.post("/scholarships", json=scholarship_data)
+
+    assert response.status_code == 422
+
+
+def test_title_cannot_be_empty(client):
+    response = client.post(
+        "/scholarships",
+        json={
+            "title": "   ",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_required_text_is_trimmed(client):
+    response = client.post(
+        "/scholarships",
+        json={
+            "title": "  Global Excellence Scholarship  ",
+            "country": "  Canada  ",
+            "level": "  Masters  ",
+            "status": "open",
+        },
+    )
+
+    assert response.status_code == 201
+
+    scholarship = response.json()["scholarship"]
+
+    assert scholarship["title"] == "Global Excellence Scholarship"
+    assert scholarship["country"] == "Canada"
+    assert scholarship["level"] == "Masters"
+
+
+def test_empty_description_becomes_none(client):
+    response = client.post(
+        "/scholarships",
+        json={
+            "title": "Description Test",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "description": "   ",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["scholarship"]["description"] is None
+
+
+def test_scholarship_pagination_limit(client):
+    for i in range(15):
+        client.post(
+            "/scholarships/",
+            json={
+                "title": f"Scholarship {i + 1}",
+                "country": "Ghana",
+                "level": "Masters",
+                "status": "open",
+            },
+        )
+
+    response = client.get("/scholarships/?limit=5")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 5
+
+
+def test_scholarship_pagination_skip(client):
+    for i in range(15):
+        client.post(
+            "/scholarships/",
+            json={
+                "title": f"Scholarship {i + 1}",
+                "country": "Ghana",
+                "level": "Masters",
+                "status": "open",
+            },
+        )
+
+    response = client.get("/scholarships/?skip=10&limit=5")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 5
+
+
+def test_scholarship_pagination_default_limit(client):
+    for i in range(12):
+        client.post(
+            "/scholarships/",
+            json={
+                "title": f"Scholarship {i + 1}",
+                "country": "Ghana",
+                "level": "Masters",
+                "status": "open",
+            },
+        )
+
+    response = client.get("/scholarships/")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 10
+
+
+def test_scholarship_pagination_invalid_parameters(client):
+    negative_skip = client.get("/scholarships/?skip=-1")
+    zero_limit = client.get("/scholarships/?limit=0")
+    excessive_limit = client.get("/scholarships/?limit=101")
+
+    assert negative_skip.status_code == 422
+    assert zero_limit.status_code == 422
+    assert excessive_limit.status_code == 422
+
+
+def test_scholarship_search_by_title(client):
+    scholarships = [
+        {
+            "title": "Global Engineering Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+        },
+        {
+            "title": "African Leadership Scholarship",
+            "country": "Ghana",
+            "level": "Bachelors",
+            "status": "open",
+        },
+        {
+            "title": "Engineering Excellence Award",
+            "country": "USA",
+            "level": "Masters",
+            "status": "open",
+        },
+    ]
+
+    for scholarship in scholarships:
+        client.post("/scholarships/", json=scholarship)
+
+    response = client.get("/scholarships/?search=engineering")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+    titles = [item["title"] for item in response.json()]
+
+    assert "Global Engineering Scholarship" in titles
+    assert "Engineering Excellence Award" in titles
+
+
+def test_scholarship_search_is_case_insensitive(client):
+    client.post(
+        "/scholarships/",
+        json={
+            "title": "Global Engineering Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+        },
+    )
+
+    response = client.get("/scholarships/?search=ENGINEERING")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+
+def test_scholarship_search_combined_with_pagination(client):
+    for i in range(8):
+        client.post(
+            "/scholarships/",
+            json={
+                "title": f"Engineering Scholarship {i + 1}",
+                "country": "Ghana",
+                "level": "Masters",
+                "status": "open",
+            },
+        )
+
+    response = client.get(
+        "/scholarships/?search=engineering&skip=2&limit=3"
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 3
+
+def test_scholarship_filter_by_country(client):
+    client.post("/scholarships/", json={
+        "title": "Ghana Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Canada Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    response = client.get("/scholarships/?country=Ghana")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["country"] == "Ghana"
+
+def test_scholarship_filter_by_level(client):
+    client.post("/scholarships/", json={
+        "title": "Masters Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Undergraduate Scholarship",
+        "country": "Ghana",
+        "level": "Undergraduate",
+        "status": "open"
+    })
+
+    response = client.get("/scholarships/?level=Masters")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["level"] == "Masters"
+
+def test_scholarship_filter_by_status(client):
+    client.post("/scholarships/", json={
+        "title": "Open Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Closed Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "closed"
+    })
+
+    response = client.get("/scholarships/?status=open")
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["status"] == "open"
+
+def test_scholarship_combined_filters(client):
+    client.post("/scholarships/", json={
+        "title": "Ghana Masters Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Ghana Undergraduate Scholarship",
+        "country": "Ghana",
+        "level": "Undergraduate",
+        "status": "open"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Canada Masters Scholarship",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    response = client.get(
+        "/scholarships/?country=Ghana&level=Masters&status=open"
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["title"] == "Ghana Masters Scholarship"
+
+def test_scholarship_filter_rejects_invalid_status(client):
+    response = client.get("/scholarships/?status=pending")
+
+    assert response.status_code == 422
+
+def test_scholarship_sort_by_newest(client):
+    client.post("/scholarships/", json={
+        "title": "Older Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Newer Scholarship",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open"
+    })
+
+    response = client.get("/scholarships/?sort_by=newest")
+
+    assert response.status_code == 200
+    assert response.json()[0]["title"] == "Newer Scholarship"
+
+def test_scholarship_sort_by_deadline(client):
+    client.post("/scholarships/", json={
+        "title": "Later Deadline",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open",
+        "application_deadline": "2027-12-31"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Earlier Deadline",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open",
+        "application_deadline": "2027-06-30"
+    })
+
+    response = client.get("/scholarships/?sort_by=deadline")
+
+    assert response.status_code == 200
+    assert response.json()[0]["title"] == "Earlier Deadline"
+
+def test_scholarship_sort_by_funding(client):
+    client.post("/scholarships/", json={
+        "title": "Lower Funding",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open",
+        "funding_amount": 2000,
+        "currency": "GHS"
+    })
+
+    client.post("/scholarships/", json={
+        "title": "Higher Funding",
+        "country": "Ghana",
+        "level": "Masters",
+        "status": "open",
+        "funding_amount": 10000,
+        "currency": "GHS"
+    })
+
+    response = client.get("/scholarships/?sort_by=funding")
+
+    assert response.status_code == 200
+    assert response.json()[0]["title"] == "Higher Funding"
+
+def test_scholarship_sort_rejects_invalid_option(client):
+    response = client.get("/scholarships/?sort_by=alphabetical")
+
+    assert response.status_code == 422

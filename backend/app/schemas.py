@@ -1,3 +1,4 @@
+
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
@@ -18,6 +19,11 @@ class ScholarshipStatus(str, Enum):
     UPCOMING = "upcoming"
 
 
+class ScholarshipApplicationMethod(str, Enum):
+    INTERNAL = "internal"
+    EXTERNAL = "external"
+
+
 class ScholarshipCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     country: str = Field(min_length=1, max_length=100)
@@ -29,6 +35,9 @@ class ScholarshipCreate(BaseModel):
     currency: str | None = Field(default=None, min_length=3, max_length=3)
     application_deadline: date | None = None
     application_url: HttpUrl | None = None
+    application_method: ScholarshipApplicationMethod = (
+        ScholarshipApplicationMethod.INTERNAL
+    )
 
     @field_validator("title", "country", "level", mode="before")
     @classmethod
@@ -65,6 +74,18 @@ class ScholarshipCreate(BaseModel):
 
         return self
 
+    @model_validator(mode="after")
+    def validate_application_method(self):
+        if (
+            self.application_method == ScholarshipApplicationMethod.EXTERNAL
+            and self.application_url is None
+        ):
+            raise ValueError(
+                "External scholarships must have an application URL."
+            )
+
+        return self
+
 
 class ScholarshipResponse(BaseModel):
     id: int
@@ -78,6 +99,7 @@ class ScholarshipResponse(BaseModel):
     currency: str | None = None
     application_deadline: date | None = None
     application_url: HttpUrl | None = None
+    application_method: ScholarshipApplicationMethod
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -85,6 +107,7 @@ class ScholarshipResponse(BaseModel):
 class ScholarshipCreatedResponse(BaseModel):
     message: str
     scholarship: ScholarshipResponse
+
 
 class ScholarshipPaginatedResponse(BaseModel):
     items: list[ScholarshipResponse]
@@ -96,8 +119,10 @@ class ScholarshipPaginatedResponse(BaseModel):
     has_next: bool
     has_previous: bool
 
+
 class ErrorResponse(BaseModel):
     detail: str
+
 
 class UserCreate(BaseModel):
     email: str = Field(min_length=5, max_length=255)
@@ -108,6 +133,7 @@ class UserCreate(BaseModel):
     def normalize_email(cls, value):
         return value.strip().lower()
 
+
 class UserResponse(BaseModel):
     id: int
     email: str
@@ -115,6 +141,7 @@ class UserResponse(BaseModel):
     is_active: bool
 
     model_config = ConfigDict(from_attributes=True)
+
 
 class UserLogin(BaseModel):
     email: str = Field(min_length=5, max_length=255)
@@ -179,6 +206,7 @@ class StudentProfileResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
 class SavedScholarshipResponse(BaseModel):
     id: int
     scholarship: ScholarshipResponse
@@ -190,3 +218,39 @@ class SavedScholarshipResponse(BaseModel):
 class SavedScholarshipListResponse(BaseModel):
     items: list[SavedScholarshipResponse]
     total: int
+
+
+class ScholarshipApplicationStatus(str, Enum):
+    SUBMITTED = "submitted"
+    UNDER_REVIEW = "under_review"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    WITHDRAWN = "withdrawn"
+
+
+class ApplicationScholarshipResponse(BaseModel):
+    id: int
+    title: str
+    country: str
+    level: str
+    funding_amount: Decimal | None = None
+    currency: str | None = None
+    application_deadline: date | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScholarshipApplicationResponse(BaseModel):
+    id: int
+    user_id: int
+    scholarship_id: int
+    scholarship: ApplicationScholarshipResponse
+    status: ScholarshipApplicationStatus
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScholarshipApplicationStatusUpdate(BaseModel):
+    status: ScholarshipApplicationStatus

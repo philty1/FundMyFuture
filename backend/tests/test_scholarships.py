@@ -1124,3 +1124,385 @@ def test_unauthenticated_user_cannot_access_saved_scholarships(client):
     assert create_response.status_code == 401
     assert list_response.status_code == 401
     assert delete_response.status_code == 401
+
+
+def test_internal_scholarship_can_be_created_without_application_url(client):
+
+    response = client.post(
+        "/scholarships/",
+        json={
+            "title": "Internal Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "application_method": "internal",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["scholarship"]["application_method"] == "internal"
+    assert response.json()["scholarship"]["application_url"] is None
+
+
+def test_external_scholarship_can_be_created_with_application_url(client):
+
+    response = client.post(
+        "/scholarships/",
+        json={
+            "title": "External Scholarship",
+            "country": "United States",
+            "level": "Masters",
+            "status": "open",
+            "application_method": "external",
+            "application_url": "https://example.com/apply",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["scholarship"]["application_method"] == "external"
+    assert response.json()["scholarship"]["application_url"] == "https://example.com/apply"
+
+
+def test_external_scholarship_requires_application_url(client):
+
+    response = client.post(
+        "/scholarships/",
+        json={
+            "title": "External Scholarship",
+            "country": "United States",
+            "level": "Masters",
+            "status": "open",
+            "application_method": "external",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_invalid_application_method_is_rejected(client):
+
+    response = client.post(
+        "/scholarships/",
+        json={
+            "title": "Invalid Method Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "application_method": "redirect",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_scholarship_can_be_updated_to_external_with_url(client):
+    scholarship_id = create_test_scholarship(client)
+
+    response = client.put(
+        f"/scholarships/{scholarship_id}",
+        json={
+            "title": "Updated External Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "application_method": "external",
+            "application_url": "https://example.com/apply",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["scholarship"]["application_method"] == "external"
+    assert response.json()["scholarship"]["application_url"] == "https://example.com/apply"
+
+
+def test_student_can_submit_application(client):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["scholarship_id"] == scholarship_id
+    assert response.json()["status"] == "submitted"
+
+
+def test_student_cannot_apply_twice(client):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    first_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+    second_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_student_cannot_apply_to_external_scholarship(client):
+    user_headers = get_regular_user_headers(client)
+
+    scholarship_response = client.post(
+        "/scholarships/",
+        json={
+            "title": "External Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "funding_amount": 25000,
+            "currency": "CAD",
+            "application_method": "external",
+            "application_url": "https://example.com/apply",
+        },
+    )
+    assert scholarship_response.status_code == 201
+
+    scholarship_id = scholarship_response.json()["scholarship"]["id"]
+
+    response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+
+    assert response.status_code == 400
+
+
+def test_student_can_view_own_applications(client):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+
+    response = client.get(
+        "/applications/me",
+        headers=user_headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["scholarship_id"] == scholarship_id
+
+    application = response.json()[0]
+
+    assert application["scholarship"]["title"] == "Global Excellence Scholarship"
+    assert application["scholarship"]["country"] == "Canada"
+    assert application["scholarship"]["level"] == "Masters"
+
+
+def test_student_can_withdraw_application(client):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    application_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+    application_id = application_response.json()["id"]
+
+    response = client.patch(
+        f"/applications/{application_id}/withdraw",
+        headers=user_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "withdrawn"
+
+
+def test_admin_can_update_application_status(client):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    application_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+    application_id = application_response.json()["id"]
+
+    response = client.patch(
+        f"/applications/admin/{application_id}/status",
+        json={"status": "accepted"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "accepted"
+
+
+def test_student_cannot_withdraw_another_students_application(client):
+    first_user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    application_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=first_user_headers,
+    )
+    assert application_response.status_code == 201
+
+    application_id = application_response.json()["id"]
+
+    second_user_data = {
+        "email": "seconduser@test.com",
+        "password": "UserPass123",
+    }
+
+    register_response = client.post(
+        "/auth/register",
+        json=second_user_data,
+    )
+    assert register_response.status_code == 201
+
+    login_response = client.post(
+        "/auth/login",
+        data={
+            "username": second_user_data["email"],
+            "password": second_user_data["password"],
+        },
+    )
+    assert login_response.status_code == 200
+
+    second_user_headers = {
+        "Authorization": (
+            f"Bearer {login_response.json()['access_token']}"
+        )
+    }
+
+    response = client.patch(
+        f"/applications/{application_id}/withdraw",
+        headers=second_user_headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_student_cannot_access_all_applications(client):
+    user_headers = get_regular_user_headers(client)
+
+    response = client.get(
+        "/applications/admin/all",
+        headers=user_headers,
+    )
+
+    assert response.status_code == 403
+
+
+def test_student_cannot_apply_after_deadline(client):
+    user_headers = get_regular_user_headers(client)
+
+    scholarship_response = client.post(
+        "/scholarships/",
+        json={
+            "title": "Expired Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "application_deadline": "2020-01-01",
+        },
+    )
+
+    assert scholarship_response.status_code == 201
+
+    scholarship_id = scholarship_response.json()["scholarship"]["id"]
+
+    response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "The application deadline has passed."
+
+
+def test_student_cannot_update_application_status(client):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    application_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+    assert application_response.status_code == 201
+
+    application_id = application_response.json()["id"]
+
+    response = client.patch(
+        f"/applications/admin/{application_id}/status",
+        headers=user_headers,
+        json={"status": "accepted"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_student_can_only_view_own_applications(client):
+    first_user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    first_application = client.post(
+        f"/applications/{scholarship_id}",
+        headers=first_user_headers,
+    )
+    assert first_application.status_code == 201
+
+    second_user_data = {
+        "email": "seconduser@test.com",
+        "password": "UserPass123",
+    }
+
+    client.post("/auth/register", json=second_user_data)
+
+    login_response = client.post(
+        "/auth/login",
+        data={
+            "username": second_user_data["email"],
+            "password": second_user_data["password"],
+        },
+    )
+
+    second_user_headers = {
+        "Authorization": f"Bearer {login_response.json()['access_token']}"
+    }
+
+    second_application = client.post(
+        f"/applications/{scholarship_id}",
+        headers=second_user_headers,
+    )
+    assert second_application.status_code == 201
+
+    response = client.get(
+        "/applications/me",
+        headers=first_user_headers,
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+    assert response.json()[0]["id"] == first_application.json()["id"]
+
+
+@pytest.mark.parametrize("invalid_status", ["submitted", "withdrawn"])
+def test_admin_cannot_set_invalid_review_status(client, invalid_status):
+    user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    application_response = client.post(
+        f"/applications/{scholarship_id}",
+        headers=user_headers,
+    )
+    assert application_response.status_code == 201
+
+    application_id = application_response.json()["id"]
+
+    response = client.patch(
+        f"/applications/admin/{application_id}/status",
+        json={"status": invalid_status},
+    )
+
+    assert response.status_code == 400

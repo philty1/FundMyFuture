@@ -53,6 +53,15 @@ class Scholarship(Base):
             "(length(currency) = 3 AND currency = upper(currency))",
             name="check_scholarship_currency_format",
         ),
+        CheckConstraint(
+            "application_method IN ('internal', 'external')",
+            name="check_scholarship_application_method",
+        ),
+        CheckConstraint(
+            "application_method = 'internal' OR "
+            "(application_url IS NOT NULL AND length(trim(application_url)) > 0)",
+            name="check_scholarship_external_url",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
@@ -73,10 +82,23 @@ class Scholarship(Base):
         String(2048), nullable=True
     )
 
-    saved_by_users: Mapped[list["SavedScholarship"]] = relationship(
-    back_populates="scholarship",
-    cascade="all, delete-orphan",
+    application_method: Mapped[str] = mapped_column(
+        String(20),
+        default="internal",
+        server_default="internal",
+        nullable=False,
     )
+
+    saved_by_users: Mapped[list["SavedScholarship"]] = relationship(
+        back_populates="scholarship",
+        cascade="all, delete-orphan",
+    )
+
+    applications: Mapped[list["ScholarshipApplication"]] = relationship(
+        back_populates="scholarship",
+        cascade="all, delete-orphan",
+    )
+
 
 class User(Base):
     __tablename__ = "users"
@@ -119,6 +141,12 @@ class User(Base):
         cascade="all, delete-orphan",
     )
 
+    applications: Mapped[list["ScholarshipApplication"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+
+
 class StudentProfile(Base):
     __tablename__ = "student_profiles"
 
@@ -134,47 +162,40 @@ class StudentProfile(Base):
         String(150),
         nullable=True,
     )
-
     phone_number: Mapped[str | None] = mapped_column(
         String(30),
         nullable=True,
     )
-
     country: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
     )
-
     institution: Mapped[str | None] = mapped_column(
         String(255),
         nullable=True,
     )
-
     education_level: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
     )
-
     field_of_study: Mapped[str | None] = mapped_column(
         String(150),
         nullable=True,
     )
-
     graduation_year: Mapped[int | None] = mapped_column(
         nullable=True,
     )
-
     bio: Mapped[str | None] = mapped_column(
         Text,
         nullable=True,
     )
-
     profile_image_url: Mapped[str | None] = mapped_column(
         String(2048),
         nullable=True,
     )
 
     user: Mapped["User"] = relationship(back_populates="profile")
+
 
 class SavedScholarship(Base):
     __tablename__ = "saved_scholarships"
@@ -193,7 +214,6 @@ class SavedScholarship(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=False,
     )
-
     scholarship_id: Mapped[int] = mapped_column(
         ForeignKey("scholarships.id", ondelete="CASCADE"),
         nullable=False,
@@ -208,7 +228,58 @@ class SavedScholarship(Base):
     user: Mapped["User"] = relationship(
         back_populates="saved_scholarships",
     )
-
     scholarship: Mapped["Scholarship"] = relationship(
         back_populates="saved_by_users",
+    )
+
+
+class ScholarshipApplication(Base):
+    __tablename__ = "scholarship_applications"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "scholarship_id",
+            name="uq_application_user_scholarship",
+        ),
+        CheckConstraint(
+            "status IN ('submitted', 'under_review', 'accepted', 'rejected', 'withdrawn')",
+            name="check_application_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    scholarship_id: Mapped[int] = mapped_column(
+        ForeignKey("scholarships.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(30),
+        default="submitted",
+        nullable=False,
+    )
+
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+    updated_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(
+        back_populates="applications",
+    )
+    scholarship: Mapped["Scholarship"] = relationship(
+        back_populates="applications",
     )

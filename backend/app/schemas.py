@@ -1,5 +1,4 @@
-
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
 
@@ -179,3 +178,15 @@ class StudentProfileResponse(BaseModel):
     profile_image_url: HttpUrl | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+class SavedScholarshipResponse(BaseModel):
+    id: int
+    scholarship: ScholarshipResponse
+    created_at: datetime | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SavedScholarshipListResponse(BaseModel):
+    items: list[SavedScholarshipResponse]
+    total: int

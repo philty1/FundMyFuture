@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     DateTime,
     ForeignKey,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -72,6 +73,11 @@ class Scholarship(Base):
         String(2048), nullable=True
     )
 
+    saved_by_users: Mapped[list["SavedScholarship"]] = relationship(
+    back_populates="scholarship",
+    cascade="all, delete-orphan",
+    )
+
 class User(Base):
     __tablename__ = "users"
 
@@ -103,10 +109,15 @@ class User(Base):
     )
 
     profile: Mapped["StudentProfile"] = relationship(
-    back_populates="user",
-    uselist=False,
-    cascade="all, delete-orphan",
-)
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+
+    saved_scholarships: Mapped[list["SavedScholarship"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
 
 class StudentProfile(Base):
     __tablename__ = "student_profiles"
@@ -164,3 +175,40 @@ class StudentProfile(Base):
     )
 
     user: Mapped["User"] = relationship(back_populates="profile")
+
+class SavedScholarship(Base):
+    __tablename__ = "saved_scholarships"
+
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "scholarship_id",
+            name="uq_saved_scholarship_user",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    scholarship_id: Mapped[int] = mapped_column(
+        ForeignKey("scholarships.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    created_at: Mapped[DateTime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    user: Mapped["User"] = relationship(
+        back_populates="saved_scholarships",
+    )
+
+    scholarship: Mapped["Scholarship"] = relationship(
+        back_populates="saved_by_users",
+    )

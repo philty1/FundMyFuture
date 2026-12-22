@@ -87,6 +87,23 @@ def get_regular_user_headers(client):
 
     return {"Authorization": f"Bearer {token}"}
 
+def create_test_scholarship(client):
+    response = client.post(
+        "/scholarships/",
+        json={
+            "title": "Global Excellence Scholarship",
+            "country": "Canada",
+            "level": "Masters",
+            "status": "open",
+            "funding_amount": 25000,
+            "currency": "CAD",
+        },
+    )
+
+    assert response.status_code == 201
+
+    return response.json()["scholarship"]["id"]
+
 def test_health_check(client):
     response = client.get("/health")
 
@@ -947,3 +964,163 @@ def test_unauthenticated_user_cannot_access_profiles(client):
     assert create_response.status_code == 401
     assert get_response.status_code == 401
     assert update_response.status_code == 401
+
+def test_student_can_save_scholarship(client):
+    headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    response = client.post(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+    assert response.json()["scholarship"]["id"] == scholarship_id
+    assert response.json()["scholarship"]["title"] == "Global Excellence Scholarship"
+
+
+def test_student_can_view_saved_scholarships(client):
+    headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    client.post(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    response = client.get(
+        "/saved-scholarships/",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert len(response.json()["items"]) == 1
+    assert response.json()["items"][0]["scholarship"]["id"] == scholarship_id
+
+
+def test_student_cannot_save_same_scholarship_twice(client):
+    headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    first_response = client.post(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    second_response = client.post(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_student_can_remove_saved_scholarship(client):
+    headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    client.post(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    response = client.delete(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 204
+
+    list_response = client.get(
+        "/saved-scholarships/",
+        headers=headers,
+    )
+
+    assert list_response.status_code == 200
+    assert list_response.json()["total"] == 0
+
+
+def test_student_cannot_save_nonexistent_scholarship(client):
+    headers = get_regular_user_headers(client)
+
+    response = client.post(
+        "/saved-scholarships/9999",
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_student_cannot_remove_unsaved_scholarship(client):
+    headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    response = client.delete(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_student_cannot_view_another_students_saved_scholarships(client):
+    first_user_headers = get_regular_user_headers(client)
+    scholarship_id = create_test_scholarship(client)
+
+    client.post(
+        f"/saved-scholarships/{scholarship_id}",
+        headers=first_user_headers,
+    )
+
+    second_user_data = {
+        "email": "second@test.com",
+        "password": "UserPass123",
+    }
+
+    client.post("/auth/register", json=second_user_data)
+
+    login_response = client.post(
+        "/auth/login",
+        data={
+            "username": second_user_data["email"],
+            "password": second_user_data["password"],
+        },
+    )
+
+    second_user_headers = {
+        "Authorization": f"Bearer {login_response.json()['access_token']}"
+    }
+
+    response = client.get(
+        "/saved-scholarships/",
+        headers=second_user_headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+    assert response.json()["items"] == []
+
+
+def test_unauthenticated_user_cannot_access_saved_scholarships(client):
+    headers = {"Authorization": ""}
+
+    create_response = client.post(
+        "/saved-scholarships/1",
+        headers=headers,
+    )
+
+    list_response = client.get(
+        "/saved-scholarships/",
+        headers=headers,
+    )
+
+    delete_response = client.delete(
+        "/saved-scholarships/1",
+        headers=headers,
+    )
+
+    assert create_response.status_code == 401
+    assert list_response.status_code == 401
+    assert delete_response.status_code == 401

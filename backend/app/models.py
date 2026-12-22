@@ -8,11 +8,12 @@ from sqlalchemy import (
     Text,
     Numeric,
     Date,
-    Boolean, 
-    DateTime, 
+    Boolean,
+    DateTime,
+    ForeignKey,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
 
@@ -100,3 +101,66 @@ class User(Base):
         server_default=func.now(),
         nullable=False,
     )
+
+    profile: Mapped["StudentProfile"] = relationship(
+    back_populates="user",
+    uselist=False,
+    cascade="all, delete-orphan",
+)
+
+class StudentProfile(Base):
+    __tablename__ = "student_profiles"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"),
+        unique=True,
+        nullable=False,
+    )
+
+    full_name: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True,
+    )
+
+    phone_number: Mapped[str | None] = mapped_column(
+        String(30),
+        nullable=True,
+    )
+
+    country: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    institution: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+    )
+
+    education_level: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+    )
+
+    field_of_study: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True,
+    )
+
+    graduation_year: Mapped[int | None] = mapped_column(
+        nullable=True,
+    )
+
+    bio: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+    )
+
+    profile_image_url: Mapped[str | None] = mapped_column(
+        String(2048),
+        nullable=True,
+    )
+
+    user: Mapped["User"] = relationship(back_populates="profile")

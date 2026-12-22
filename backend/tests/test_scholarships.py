@@ -821,3 +821,129 @@ def test_profile_rejects_invalid_token(client):
 
     assert response.status_code == 401
 
+
+def test_create_student_profile(client):
+    headers = get_regular_user_headers(client)
+
+    profile_data = {
+        "full_name": "John Doe",
+        "phone_number": "+233123456789",
+        "country": "Ghana",
+        "institution": "University of Ghana",
+        "education_level": "Masters",
+        "field_of_study": "Computer Science",
+        "graduation_year": 2028,
+        "bio": "Aspiring software engineer.",
+    }
+
+    response = client.post(
+        "/profiles/",
+        json=profile_data,
+        headers=headers,
+    )
+
+    assert response.status_code == 201
+
+    data = response.json()
+
+    assert data["full_name"] == profile_data["full_name"]
+    assert data["country"] == profile_data["country"]
+    assert data["institution"] == profile_data["institution"]
+    assert data["user_id"] is not None
+
+
+def test_student_can_view_own_profile(client):
+    headers = get_regular_user_headers(client)
+
+    client.post(
+        "/profiles/",
+        json={"full_name": "John Doe"},
+        headers=headers,
+    )
+
+    response = client.get(
+        "/profiles/me",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["full_name"] == "John Doe"
+
+
+def test_student_can_update_own_profile(client):
+    headers = get_regular_user_headers(client)
+
+    client.post(
+        "/profiles/",
+        json={"full_name": "John Doe"},
+        headers=headers,
+    )
+
+    response = client.patch(
+        "/profiles/me",
+        json={
+            "institution": "University of Ghana",
+            "education_level": "Masters",
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["full_name"] == "John Doe"
+    assert response.json()["institution"] == "University of Ghana"
+    assert response.json()["education_level"] == "Masters"
+
+
+def test_student_cannot_create_duplicate_profile(client):
+    headers = get_regular_user_headers(client)
+
+    first_response = client.post(
+        "/profiles/",
+        json={"full_name": "John Doe"},
+        headers=headers,
+    )
+
+    second_response = client.post(
+        "/profiles/",
+        json={"full_name": "Jane Doe"},
+        headers=headers,
+    )
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_student_profile_not_found(client):
+    headers = get_regular_user_headers(client)
+
+    response = client.get(
+        "/profiles/me",
+        headers=headers,
+    )
+
+    assert response.status_code == 404
+
+
+def test_unauthenticated_user_cannot_access_profiles(client):
+    headers = {"Authorization": ""}
+
+    create_response = client.post(
+        "/profiles/",
+        json={"full_name": "John Doe"},
+        headers=headers,
+    )
+
+    get_response = client.get(
+        "/profiles/me",
+        headers=headers,
+    )
+
+    update_response = client.patch(
+        "/profiles/me",
+        json={"full_name": "Jane Doe"},
+        headers=headers,
+    )
+
+    assert create_response.status_code == 401
+    assert get_response.status_code == 401
+    assert update_response.status_code == 401

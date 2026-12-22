@@ -130,3 +130,52 @@ class UserLogin(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class StudentProfileCreate(BaseModel):
+    full_name: str | None = Field(default=None, max_length=150)
+    phone_number: str | None = Field(default=None, max_length=30)
+    country: str | None = Field(default=None, max_length=100)
+    institution: str | None = Field(default=None, max_length=255)
+    education_level: str | None = Field(default=None, max_length=100)
+    field_of_study: str | None = Field(default=None, max_length=150)
+    graduation_year: int | None = Field(default=None, ge=1900, le=2100)
+    bio: str | None = Field(default=None, max_length=2000)
+    profile_image_url: HttpUrl | None = None
+
+    @field_validator(
+        "full_name",
+        "phone_number",
+        "country",
+        "institution",
+        "education_level",
+        "field_of_study",
+        "bio",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_text(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            return value or None
+        return value
+
+
+class StudentProfileUpdate(StudentProfileCreate):
+    pass
+
+
+class StudentProfileResponse(BaseModel):
+    id: int
+    user_id: int
+    full_name: str | None = None
+    phone_number: str | None = None
+    country: str | None = None
+    institution: str | None = None
+    education_level: str | None = None
+    field_of_study: str | None = None
+    graduation_year: int | None = None
+    bio: str | None = None
+    profile_image_url: HttpUrl | None = None
+
+    model_config = ConfigDict(from_attributes=True)

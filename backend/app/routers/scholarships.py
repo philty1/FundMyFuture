@@ -10,7 +10,9 @@ from app.schemas import (
     ScholarshipCreatedResponse,
     ScholarshipStatus,
     ScholarshipPaginatedResponse,
+    ErrorResponse,
 )
+from app.security import get_current_admin
 
 
 router = APIRouter(
@@ -104,6 +106,7 @@ def get_scholarships(
 def create_scholarship(
     scholarship: ScholarshipCreate,
     db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
 ):
     scholarship_data = scholarship.model_dump()
 
@@ -125,7 +128,16 @@ def create_scholarship(
     }
 
 
-@router.get("/{scholarship_id}", response_model=ScholarshipResponse)
+@router.get(
+    "/{scholarship_id}",
+    response_model=ScholarshipResponse,
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": "Scholarship not found.",
+        }
+    },
+)
 def get_scholarship(
     scholarship_id: int,
     db: Session = Depends(get_db),
@@ -153,6 +165,7 @@ def update_scholarship(
     scholarship_id: int,
     scholarship_data: ScholarshipCreate,
     db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
 ):
     scholarship = (
         db.query(Scholarship)
@@ -190,6 +203,7 @@ def update_scholarship(
 def delete_scholarship(
     scholarship_id: int,
     db: Session = Depends(get_db),
+    current_admin=Depends(get_current_admin),
 ):
     scholarship = (
         db.query(Scholarship)

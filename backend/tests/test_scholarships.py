@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.main import app
 from app.database import Base, get_db
 from app import models
-
+from app.security import hash_password, create_access_token
 
 @pytest.fixture
 def client():
@@ -35,13 +35,57 @@ def client():
 
     app.dependency_overrides[get_db] = override_get_db
 
-    with TestClient(app) as test_client:
+    admin = models.User(
+        email="admin@test.com",
+        hashed_password=hash_password("AdminPass123"),
+        role="admin",
+    )
+
+    db = TestingSessionLocal()
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+
+    admin_token = create_access_token(
+        data={"sub": str(admin.id)}
+    )
+
+    db.close()
+
+    with TestClient(
+        app,
+        headers={"Authorization": f"Bearer {admin_token}"},
+    ) as test_client:
         yield test_client
 
     app.dependency_overrides.clear()
     Base.metadata.drop_all(bind=test_engine)
     test_engine.dispose()
 
+def get_regular_user_headers(client):
+    user_data = {
+        "email": "regular@test.com",
+        "password": "UserPass123",
+    }
+
+    register_response = client.post(
+        "/auth/register",
+        json=user_data,
+    )
+    assert register_response.status_code == 201
+
+    login_response = client.post(
+    "/auth/login",
+    data={
+        "username": user_data["email"],
+        "password": user_data["password"],
+    },
+)
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+
+    return {"Authorization": f"Bearer {token}"}
 
 def test_health_check(client):
     response = client.get("/health")
@@ -49,6 +93,120 @@ def test_health_check(client):
     assert response.status_code == 200
     assert response.json() == {"status": "healthy"}
 
+def test_regular_user_cannot_create_scholarship(client):
+    headers = get_regular_user_headers(client)
+
+    scholarship_data = {
+        "title": "Test Scholarship",
+        "description": "A scholarship for testing.",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+    }
+
+    response = client.post(
+        "/scholarships/",
+        json=scholarship_data,
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Administrator access required."
+
+def test_regular_user_cannot_update_scholarship(client):
+    scholarship_data = {
+        "title": "Test Scholarship",
+        "description": "A scholarship for testing.",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+    }
+
+    create_response = client.post(
+        "/scholarships/",
+        json=scholarship_data,
+    )
+    assert create_response.status_code == 201
+
+    scholarship_id = create_response.json()["scholarship"]["id"]
+
+    headers = get_regular_user_headers(client)
+
+    response = client.put(
+        f"/scholarships/{scholarship_id}",
+        json=scholarship_data,
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Administrator access required."
+
+def test_regular_user_cannot_delete_scholarship(client):
+    scholarship_data = {
+        "title": "Test Scholarship",
+        "description": "A scholarship for testing.",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+    }
+
+    create_response = client.post(
+        "/scholarships/",
+        json=scholarship_data,
+    )
+    assert create_response.status_code == 201
+
+    scholarship_id = create_response.json()["scholarship"]["id"]
+
+    headers = get_regular_user_headers(client)
+
+    response = client.delete(
+        f"/scholarships/{scholarship_id}",
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Administrator access required."
+
+def test_unauthenticated_users_cannot_modify_scholarships(client):
+    scholarship_data = {
+        "title": "Test Scholarship",
+        "description": "A scholarship for testing.",
+        "country": "Canada",
+        "level": "Masters",
+        "status": "open",
+    }
+
+    create_response = client.post(
+        "/scholarships/",
+        json=scholarship_data,
+    )
+    assert create_response.status_code == 201
+
+    scholarship_id = create_response.json()["scholarship"]["id"]
+
+    unauthenticated_headers = {"Authorization": ""}
+
+    create_attempt = client.post(
+        "/scholarships/",
+        json=scholarship_data,
+        headers=unauthenticated_headers,
+    )
+
+    update_attempt = client.put(
+        f"/scholarships/{scholarship_id}",
+        json=scholarship_data,
+        headers=unauthenticated_headers,
+    )
+
+    delete_attempt = client.delete(
+        f"/scholarships/{scholarship_id}",
+        headers=unauthenticated_headers,
+    )
+
+    assert create_attempt.status_code == 401
+    assert update_attempt.status_code == 401
+    assert delete_attempt.status_code == 401
 
 def test_scholarship_crud(client):
     scholarship_data = {
@@ -586,3 +744,80 @@ def test_scholarship_pagination_metadata(client):
     assert third_data["total_pages"] == 3
     assert third_data["has_next"] is False
     assert third_data["has_previous"] is True
+
+def test_user_registration(client):
+    response = client.post(
+        "/auth/register",
+        json={
+            "email": "student@example.com",
+            "password": "SecurePass123",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["email"] == "student@example.com"
+    assert response.json()["role"] == "user"
+    assert "hashed_password" not in response.json()
+
+
+def test_duplicate_user_registration(client):
+    user_data = {
+        "email": "student@example.com",
+        "password": "SecurePass123",
+    }
+
+    first_response = client.post("/auth/register", json=user_data)
+    second_response = client.post("/auth/register", json=user_data)
+
+    assert first_response.status_code == 201
+    assert second_response.status_code == 409
+
+
+def test_password_hashing():
+    from app.security import hash_password, verify_password
+
+    password = "SecurePass123"
+    hashed = hash_password(password)
+
+    assert hashed != password
+    assert verify_password(password, hashed)
+    assert not verify_password("WrongPassword123", hashed)
+
+def test_login_and_authenticated_profile(client):
+    user_data = {
+        "email": "student@example.com",
+        "password": "SecurePass123",
+    }
+
+    client.post("/auth/register", json=user_data)
+
+    login_response = client.post(
+        "/auth/login",
+        data={
+            "username": user_data["email"],
+            "password": user_data["password"],
+        },
+    )
+
+    assert login_response.status_code == 200
+
+    token = login_response.json()["access_token"]
+
+    profile_response = client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert profile_response.status_code == 200
+    assert profile_response.json()["email"] == user_data["email"]
+    assert "hashed_password" not in profile_response.json()
+
+
+def test_profile_rejects_invalid_token(client):
+    response = client.get(
+        "/auth/me",
+        headers={"Authorization": "Bearer invalid-token"},
+    )
+
+    assert response.status_code == 401
+
